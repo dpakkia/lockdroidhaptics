@@ -1,0 +1,9 @@
+Package: it.dpakkia.lockdroidhaptics
+Name: LockDroidHaptics
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: Light haptic feedback when LockDroid selects a new pattern node.
+Maintainer: Davide Pacchiarotti
+Author: Davide Pacchiarotti
+Section: Tweaks
+Depends: com.julioverne.lockdroid (>= 0.0~beta8), mobilesubstrate
