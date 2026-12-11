@@ -2,73 +2,115 @@
 
 # LockDroidHaptics
 
-Tweak rootless che aggiunge un breve impulso aptico ogni volta che LockDroid accetta un nuovo punto della griglia. Il pacchetto `it.dpakkia.lockdroidhaptics` si installa e si rimuove separatamente da LockDroid.
+**English** · [Italiano](README.it.md)
 
-La configurazione di riferimento è iPhone 11 (`iPhone12,1`, A13), iOS 18.5 (`22F76`), Dopamine 3 e LockDroid `0.0~beta8` dal [repository Alias20](https://alias20.gitlab.io/apt/). La verifica del Taptic Engine a schermo bloccato richiede l’iPhone fisico.
+A rootless jailbreak tweak that adds Android-style haptic feedback to [LockDroid](https://github.com/julioverne/LockDroid), the pattern lock screen for iOS. Each time LockDroid accepts a new node of the grid, the Taptic Engine plays one short, light tap.
 
-## Compilazione sul Mac
+It is a separate package: it does not modify LockDroid, and you can install or remove it on its own.
 
-Servono Xcode con SDK iOS, Theos completo dei sottomoduli, `ldid` e `xz` nel `PATH`. Il progetto usa Theos da `~/theos` per impostazione predefinita. Imposta `THEOS` se la tua copia è altrove. `gmake` è il comando di GNU Make installato tramite Homebrew. Theos include `dm.pl` per creare il DEB su macOS. [Preparare Theos su macOS](https://theos.dev/docs/installation-macos)
+## Compatibility
+
+| | Tested with |
+| --- | --- |
+| Device | iPhone 11 (`iPhone12,1`, A13, arm64e) |
+| iOS | 18.5 (`22F76`) |
+| Jailbreak | Dopamine 3, rootless, ElleKit |
+| LockDroid | `com.julioverne.lockdroid` 0.0~beta8, rootless port from the [Alias20 repo](https://alias20.gitlab.io/apt/) |
+
+Other rootless setups that run the same LockDroid build should work, but haven't been tested. If a future LockDroid version changes the hooked method, the tweak stays inactive instead of crashing (see [How it works](#how-it-works)).
+
+## Install
+
+1. Make sure LockDroid works and that you can unlock with your normal passcode.
+2. Download `it.dpakkia.lockdroidhaptics_0.1.0_iphoneos-arm64.deb` from [Releases](https://github.com/dpakkia/lockdroidhaptics/releases).
+3. Install it with one of these:
+   - **Sileo**: open the `.deb` with Sileo from the Files app, queue it and confirm.
+   - **Filza**: open the `.deb` and tap **Install**.
+   - **APT**, from a root shell on the device:
+     ```sh
+     apt install ./it.dpakkia.lockdroidhaptics_0.1.0_iphoneos-arm64.deb
+     ```
+4. Respring (Sileo's **Restart SpringBoard** button, or a userspace reboot from Dopamine).
+
+The package depends on `com.julioverne.lockdroid` (>= 0.0~beta8) and `mobilesubstrate`, which ElleKit provides on Dopamine.
+
+## Uninstall
+
+Remove **LockDroidHaptics** in Sileo, or run `apt remove it.dpakkia.lockdroidhaptics`, then respring. LockDroid keeps working as before.
+
+## How it works
+
+LockDroid's `LockDroidSwipeLockView` has a method `-(BOOL)addSelectedNode:(id)node`. It returns `YES` when it adds a node to the pattern and `NO` when the node is already part of it. This is true in the [original source](https://github.com/julioverne/LockDroid/blob/master/lockdroidhook/LockDroidSwipeLockView/LockDroidSwipeLockView.m) and was checked in the binary of the rootless port (`0.0~beta8`, both slices): the method has the type encoding `B24@0:8@16` and the duplicate check runs before the insert and decides the return value.
+
+The tweak hooks that one method:
+
+1. It calls the original implementation once and returns its result unchanged.
+2. If the result is `YES` and the call is on the main thread, it calls `selectionChanged` on a reused `UISelectionFeedbackGenerator`, then `prepare` so the next tap fires with less latency.
+
+That gives exactly one tap per new node, no tap while the finger rests on a node or crosses a node already selected, and no continuous vibration. Grid size doesn't matter, because LockDroid decides what counts as a new node.
+
+**Load order.** The tweak can load before LockDroid inside SpringBoard. The constructor defers the lookup to the main queue. If the class isn't there yet, it registers `objc_addLoadImageFunc` and retries on the main queue as new images load, until it finds the class. If the class is missing or the method signature differs, no hook is installed and the tweak does nothing.
+
+Injection is limited to SpringBoard (`com.apple.springboard`) by the filter plist.
+
+## Privacy and security
+
+The tweak runs on the lock screen, so it is deliberately narrow:
+
+- It never inspects the node argument. It only reads the boolean result.
+- It does not read, store or log the passcode, the pattern, node coordinates or their order.
+- It does not change what LockDroid returns or how unlocking works, and it doesn't touch Face ID or the native passcode.
+- No network access, no preferences, no files written, no daemons.
+
+The package contains only `LockDroidHaptics.dylib` (arm64 and arm64e) and its filter plist, under `/var/jb/Library/MobileSubstrate/DynamicLibraries/`.
+
+## Build from source
+
+You need macOS with Xcode and an iOS SDK, [Theos](https://theos.dev/docs/installation-macos) (with submodules), `ldid` and `xz`. Theos is expected at `~/theos`; set `THEOS` if it lives elsewhere. On macOS use GNU Make from Homebrew (`gmake`).
 
 ```sh
 gmake clean
 gmake package FINALPACKAGE=1
 ```
 
-Il DEB di release viene scritto in `packages/it.dpakkia.lockdroidhaptics_0.1.0_iphoneos-arm64.deb`. `iphoneos-arm64` è l’architettura Debian del pacchetto rootless. La dylib contiene entrambe le slice Mach-O, `arm64` e `arm64e`, con iOS 15.0 come target minimo del linker. La build locale è stata eseguita con Xcode 27.2 e SDK iOS 27.2. I file vendor assenti dalla copia di Theos su questo Mac sono stati recuperati dai repository Git locali in copie temporanee passate a `gmake` con `THEOS_VENDOR_INCLUDE_PATH` e `THEOS_VENDOR_LIBRARY_PATH`.
+The package is written to `packages/it.dpakkia.lockdroidhaptics_0.1.0_iphoneos-arm64.deb`. Build settings: rootless scheme, `arm64` and `arm64e`, iOS 15.0 deployment target.
 
-## Hook e riscontro sul porting rootless
+If the build complains about missing vendor headers or libraries, update Theos's submodules: `git -C "$THEOS" submodule update --init --recursive`.
 
-Il sorgente di `LockDroidSwipeLockView` restituisce `YES` da `addSelectedNode:` dopo aver aggiunto un nodo e `NO` per un nodo già presente. Il controllo statico del DEB pubblico di Alias20 conferma il filtro `com.apple.springboard` e la firma `B24@0:8@16` del metodo in entrambe le slice. Il disassemblato `arm64e` conferma che il controllo del duplicato precede l’inserimento e determina il valore di ritorno. Il DEB analizzato è `com.julioverne.lockdroid_0.0~beta8_iphoneos-arm64.deb`, SHA-256 `c0edc1351198d22bf39395d06ad4ae2bc746a9d5e5d5c3ec59d9424c8b3a91ce`. [Sorgente originale](https://github.com/julioverne/LockDroid/blob/master/lockdroidhook/LockDroidSwipeLockView/LockDroidSwipeLockView.m) · [Indice APT di Alias20](https://alias20.gitlab.io/apt/Packages)
+## Testing
 
-Logos installa l’hook tramite `MSHookMessageEx`, fornito dall’interfaccia compatibile con Substrate di ElleKit. Il costruttore rimanda il controllo alla coda principale, così può trovare la classe anche se LockDroid viene caricato dopo LockDroidHaptics durante l’avvio di SpringBoard. Se la classe manca, `objc_addLoadImageFunc` segnala le librerie al termine della scansione del runtime Objective-C. Il controllo viene quindi ripetuto sulla coda principale. Una firma assente o diversa lascia l’hook inattivo.
+Before installing, try unlocking with LockDroid, the native passcode and Face ID so you have a reference. After installing and respringing, lock the device and keep your face out of Face ID's view so LockDroid stays on screen.
 
-L’hook invoca il metodo originale una volta e restituisce il suo stesso risultato. Solo per `YES` e sul thread principale invoca `selectionChanged` su un `UISelectionFeedbackGenerator` riutilizzato. Dopo ogni impulso, `prepare` riduce la latenza del successivo se arriva a breve. Il primo punto dopo una pausa può usare il generatore a freddo. [UISelectionFeedbackGenerator](https://developer.apple.com/documentation/uikit/uiselectionfeedbackgenerator) · [UIFeedbackGenerator.prepare()](https://developer.apple.com/documentation/uikit/uifeedbackgenerator/prepare())
+| Check | Expected | Status |
+| --- | --- | --- |
+| Install, respring | SpringBoard restarts normally | Verified |
+| First node, then following nodes | One short tap per new node | Verified |
+| Finger resting on a node, crossing a selected node | No extra tap | |
+| Slow and fast patterns | Taps follow accepted nodes, no lag, no continuous vibration | |
+| 3×3, 4×4 and 5×5 grids | Same behaviour on each size | |
+| Correct and wrong pattern | Unlock and rejection unchanged | |
+| Native passcode and Face ID | Unchanged | |
+| Userspace reboot with Tweak Injection on | LockDroid and taps come back | |
+| Uninstall and respring | Taps gone, LockDroid and unlock unchanged | |
 
-L’argomento del metodo viene inoltrato all’implementazione originale senza ispezionarlo. Il tweak usa solo il risultato booleano e lascia a LockDroid la gestione dei punti, della dimensione della griglia e dell’autenticazione. Il pacchetto contiene la dylib e il filtro di SpringBoard. L’implementazione è originale e la licenza MIT si applica al codice di questo progetto.
+"Verified" means tested on the device listed in [Compatibility](#compatibility). The other rows are the remaining checklist for 0.1.0.
 
-## Installazione e rimozione
+## Troubleshooting and recovery
 
-Prima del test, verifica che LockDroid sia operativo e che tu possa sbloccare l’iPhone con il codice nativo. Tieni attivi Dopamine e **Tweak Injection** durante il test. Trasferisci il DEB sull’iPhone e usa uno di questi metodi.
+- **The grid works but there's no tap.** Check the install finished, Tweak Injection is on in Dopamine, and you resprung. Check that other system haptics work (Settings › Sounds & Haptics › System Haptics). Check the LockDroid version in Sileo: if a new version changed the method, the tweak stays inactive.
+- **SpringBoard crashes or enters Safe Mode.** Open Sileo, remove `it.dpakkia.lockdroidhaptics` and restart SpringBoard. If crashes prevent that, turn off **Tweak Injection** in Dopamine's settings, do a userspace reboot if asked, remove the package, then turn injection back on.
+- **The UI is unreachable.** Force restart the iPhone (Volume Up, Volume Down, then hold the side button until the Apple logo appears). The device boots without the jailbreak. Unlock with the passcode, re-jailbreak with Dopamine with Tweak Injection off, remove LockDroidHaptics in Sileo, then turn injection back on.
 
-- **Sileo**. In File, condividi il `.deb` con Sileo, aggiungilo alla coda e conferma l’installazione. [Installazione di un DEB locale con Sileo](https://ios.cfw.guide/troubleshooting/)
-- **Filza**. Apri il `.deb` e scegli **Installa** con LockDroid ed ElleKit già presenti.
-- **APT**. In una shell con privilegi root sull’iPhone, spostati nella cartella del file ed esegui il comando seguente.
+## Limitations
 
-```sh
-apt install ./it.dpakkia.lockdroidhaptics_0.1.0_iphoneos-arm64.deb
-```
+- Only tested on one device and iOS version (see [Compatibility](#compatibility)).
+- Tied to LockDroid's private method `addSelectedNode:` and its current signature. A LockDroid update that changes it disables the tweak until it is updated.
+- Like Android's "vibrate on touch", the taps let someone holding the phone count the nodes and feel the rhythm of your pattern. They don't reveal which nodes.
+- After a pause, the first tap may come from a "cold" feedback generator and feel slightly later than the rest.
+- No settings yet: different feedback for correct and wrong patterns, per-feedback toggles and intensity are planned.
 
-Al termine, esegui un respring. Usa il pulsante **Restart SpringBoard** di Sileo se compare, oppure esegui un riavvio userspace da Dopamine.
+## Credits and license
 
-Per disinstallarlo, rimuovi **LockDroidHaptics** da Sileo oppure usa questo comando e poi esegui un respring.
-
-```sh
-apt remove it.dpakkia.lockdroidhaptics
-```
-
-## Test su iPhone 11
-
-Sul Mac è stato verificato il codice generato da Logos con sostituti di LockDroid, ElleKit e del generatore aptico. Le prove coprono i due ordini di caricamento, classe e metodo assenti, firma incompatibile, punti nuovi e duplicati e chiamate fuori dal thread principale.
-
-Prima dell’installazione, prova lo sblocco con LockDroid, con il codice nativo e con Face ID per avere un riferimento. Dopo l’installazione e il respring, esegui i controlli seguenti con l’iPhone bloccato. Per le prove sulla griglia, tieni il volto fuori dal campo di Face ID affinché LockDroid resti visibile.
-
-| Prova | Risultato atteso |
-| --- | --- |
-| Primo punto, dopo aver lasciato inattiva la schermata | Un impulso breve quando LockDroid evidenzia il punto. |
-| Punti successivi | Un impulso per ciascun nuovo punto evidenziato. |
-| Dito fermo sul punto e ritorno su un punto già evidenziato, nello stesso gesto | Nessun impulso aggiuntivo. |
-| Gesto lento e gesto rapido | Gli impulsi seguono i punti che LockDroid accetta. Verifica latenza, eventuali impulsi persi e assenza di vibrazione continua. |
-| Griglie 3×3, 4×4 e 5×5 | Per ogni misura disponibile nelle impostazioni di LockDroid, ripeti le prove sui punti nuovi e duplicati. |
-| Sequenza corretta ed errata | Lo sblocco e il rifiuto si comportano come nella prova iniziale. Il feedback resta quello dei singoli punti. |
-| Codice nativo e Face ID | Entrambi seguono il comportamento della prova iniziale. |
-| Userspace reboot con Tweak Injection attivo | LockDroid torna operativo e il feedback ricompare. |
-| Disinstallazione e respring | LockDroid resta operativo, gli impulsi aggiunti spariscono e codice nativo e Face ID funzionano come prima. |
-
-## Troubleshooting e ripristino
-
-- **La griglia funziona ma non senti impulsi.** Controlla che l’installazione sia completata, che Tweak Injection sia attivo e che ci sia stato un respring. Controlla anche se gli altri feedback di sistema si sentono e verifica la versione di LockDroid in Sileo. Un aggiornamento con firma incompatibile lascia il tweak inattivo. Se il problema si verifica solo sulla griglia bloccata, resta da verificare la disponibilità dell’aptica UIKit in quel contesto.
-- **SpringBoard va in crash o entra in Safe Mode.** Apri Sileo, rimuovi `it.dpakkia.lockdroidhaptics` e riavvia SpringBoard. Se il crash continua a impedire l’accesso, quando Dopamine è raggiungibile disattiva **Tweak Injection** nelle impostazioni, esegui il riavvio userspace se richiesto e rimuovi il pacchetto da Sileo. Riattiva l’iniezione dopo la rimozione. [Impostazione Tweak Injection in Dopamine](https://github.com/opa334/Dopamine/issues/594)
-- **L’interfaccia è irraggiungibile.** Su iPhone 11 premi e rilascia rapidamente Volume su, poi Volume giù, quindi tieni premuto il tasto laterale fino al logo Apple. Sblocca con il codice nativo e riattiva Dopamine con **Tweak Injection** disattivato. Rimuovi LockDroidHaptics da Sileo, poi riattiva l’iniezione. [Riavvio forzato secondo Apple](https://support.apple.com/guide/iphone/force-restart-iphone-iph8903c3ee6/ios)
-
-Il comportamento fisico, l’intensità e la latenza effettiva restano da verificare su iOS 18.5 con Dopamine 3. L’esito corretto o errato della sequenza, le preferenze e l’intensità regolabile sono fuori dall’MVP e si possono valutare dopo il collaudo.
+- [LockDroid](https://github.com/julioverne/LockDroid) by julioverne. The rootless port is distributed by [Alias20](https://alias20.gitlab.io/apt/).
+- LockDroidHaptics is an independent project, not affiliated with either. It contains no LockDroid code: it only hooks LockDroid's method at runtime, and you need to install LockDroid from its own source.
+- LockDroidHaptics is released under the [MIT License](LICENSE). The license covers this project's code only.
